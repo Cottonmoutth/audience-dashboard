@@ -27,12 +27,17 @@ jobs:
       - name: KOBIS 수집
         run: node build/fetch.js
 
+      - name: 영화 메타데이터 (장르·감독·배급사)
+        run: node build/meta.js
+        env:
+          KOBIS_API_KEY: ${{ secrets.KOBIS_API_KEY }}
+
       - name: 페이지 생성
         run: node build/build.js
 
       - name: 변경분 커밋
         run: |
-          if git diff --quiet -- data.json index.html; then
+          if git diff --quiet -- data.json index.html meta.json; then
             echo "바뀐 내용 없음 — 커밋 생략"
             exit 0
           fi
@@ -41,5 +46,6 @@ jobs:
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data.json index.html
+          [ -f meta.json ] && git add meta.json || true
           git commit -m "데이터 갱신 $LAST (영화 ${N}편)"
           git push

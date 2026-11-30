@@ -224,6 +224,14 @@ details td:first-child,details th:first-child{position:static}
     <div class="scale"><span>−90%</span><span class="bar" aria-hidden="true"></span><span>+35%</span><span>· 칸에 마우스를 올리면 주간 관객수가 보입니다</span></div>
   </section>
 
+  <section class="panel" aria-labelledby="h-genre" id="gsec" hidden>
+    <h2 id="h-genre">장르별 관객 패턴</h2>
+    <p class="sub" style="max-width:none">KOBIS 영화정보의 대표 장르 기준입니다. 영화가 3편 이상인 장르만 표시하며, 지표마다 계산에 쓸 수 있는 영화 수가 달라 괄호 안에 편수를 적었습니다.</p>
+    <div class="ctrls"><div class="seg" role="group" aria-label="정렬"><button type="button" id="g-aud" aria-pressed="true">관객 많은 순</button><button type="button" id="g-drop" aria-pressed="false">덜 떨어진 순</button><button type="button" id="g-long" aria-pressed="false">오래 가는 순</button></div></div>
+    <div class="scroll"><table class="hm" id="gtable"></table></div>
+    <p class="sub" id="gnote" style="margin:10px 0 0;max-width:none"></p>
+  </section>
+
   <section class="panel" aria-labelledby="h-mo">
     <h2 id="h-mo">월간 박스오피스 흐름</h2>
     <p class="sub" style="max-width:none">달력 날짜를 고정해 한 달 동안 영화별 일 관객수가 오르내리는 흐름을 봅니다. 화살표로 월을 넘기며 달마다 비교하세요.</p>
@@ -273,6 +281,7 @@ details td:first-child,details th:first-child{position:static}
 <script>
 const DATA = /*DATA*/null;
 const INSIGHTS = /*INSIGHT*/[];
+const META = /*META*/{};
 // ==BEGIN-COMPUTE==
 const WD=['일','월','화','수','목','금','토'];
 const HOL={'2026-01-01':'신정','2026-02-16':'설 연휴','2026-02-17':'설날','2026-02-18':'설 연휴','2026-03-01':'삼일절','2026-03-02':'삼일절 대체공휴일','2026-05-01':'노동절','2026-05-05':'어린이날','2026-05-24':'부처님오신날','2026-05-25':'부처님오신날 대체공휴일','2026-06-03':'지방선거일','2026-06-06':'현충일','2026-07-17':'제헌절','2026-08-15':'광복절','2026-08-17':'광복절 대체공휴일','2026-09-24':'추석 연휴','2026-09-25':'추석','2026-09-26':'추석 연휴','2026-10-03':'개천절','2026-10-05':'개천절 대체공휴일'};
@@ -634,6 +643,54 @@ $('#mo-prev').addEventListener('click',()=>{if(moI>0){moI--;renderMonth();}});
 $('#mo-next').addEventListener('click',()=>{if(moI<MONTHS.length-1){moI++;renderMonth();}});
 $('#mo-auto').addEventListener('click',()=>{moFix=false;renderMonth();});
 $('#mo-fix').addEventListener('click',()=>{moFix=true;renderMonth();});
+
+/* ---------- genre ---------- */
+let gSort='aud';
+(function(){
+  films.forEach(f=>{const m=META[f.n+'|'+f.open]; f.meta=(m&&!m.miss)?m:null; f.genre=f.meta?.g||'';});
+  const have=films.filter(f=>f.genre);
+  if(have.length<10){return;}
+  $('#gsec').hidden=false;
+  const groups=new Map();
+  have.forEach(f=>{if(!groups.has(f.genre))groups.set(f.genre,[]);groups.get(f.genre).push(f);});
+  // 개봉 후 28일 중 금~일 비중
+  const wkndShare=f=>{let w=0,all=0;for(let d=0;d<28;d++){const r=f.map.get(d);if(r==null)return null;const dow=addDays(f.openD,d).getUTCDay();all+=r[1];if(dow===5||dow===6||dow===0)w+=r[1];}return all?w/all:null;};
+  // 1~4주 누적 / 1주차 (최대 4.0, 클수록 오래 간다)
+  const longevity=f=>{if(f.nWeeks<4)return null;const w0=weekSum(f,0);if(!w0)return null;return (w0+weekSum(f,1)+weekSum(f,2)+weekSum(f,3))/w0;};
+  const rows=[...groups.entries()].filter(([,a])=>a.length>=3).map(([g,a])=>{
+    const drops=a.filter(f=>f.nWeeks>1&&weekSum(f,0)>0).map(f=>drop(f,1));
+    const ws=a.map(wkndShare).filter(v=>v!=null);
+    const lg=a.map(longevity).filter(v=>v!=null);
+    return {g,n:a.length,tot:sum(a.map(f=>f.y)),med:median(a.map(f=>f.y)),
+      drop:drops.length?median(drops):null,nd:drops.length,
+      wk:ws.length?mean(ws):null,nw:ws.length,
+      lg:lg.length?median(lg):null,nl:lg.length};
+  });
+  const other=have.length-sum(rows.map(r=>r.n));
+  const cellDrop=v=>{if(v==null)return '<td class="c na">·</td>';const p=v<0?Math.min(Math.abs(v)/0.9,1)*62:Math.min(v/0.35,1)*62;
+    return `<td class="c" style="background:color-mix(in srgb, var(${v<0?'--neg':'--pos'}) ${p.toFixed(0)}%, var(--surface))">${fp(v)}</td>`;};
+  function draw(){
+    ['aud','drop','long'].forEach(k=>$('#g-'+(k==='long'?'long':k)).setAttribute('aria-pressed',gSort===k));
+    const r=rows.slice();
+    if(gSort==='aud')r.sort((a,b)=>b.tot-a.tot);
+    else if(gSort==='drop')r.sort((a,b)=>(b.drop??-9)-(a.drop??-9));
+    else r.sort((a,b)=>(b.lg??-9)-(a.lg??-9));
+    let h='<thead><tr><th>장르</th><th>편수</th><th>총 관객</th><th>편당 관객 (중앙값)</th><th>2주차 드롭률</th><th>개봉 4주 금~일 비중</th><th>롱런 지수</th></tr></thead><tbody>';
+    r.forEach(x=>{
+      h+=`<tr><td class="nm">${x.g}</td><td>${x.n}편</td><td>${fmtMan(x.tot)}</td><td>${fmtMan(Math.round(x.med))}</td>`;
+      h+=cellDrop(x.drop)+(x.drop!=null?'':'');
+      h+=`<td>${x.wk!=null?Math.round(x.wk*100)+'%':'·'}<small style="color:var(--muted)"> (${x.nw})</small></td>`;
+      h+=`<td>${x.lg!=null?x.lg.toFixed(2):'·'}<small style="color:var(--muted)"> (${x.nl})</small></td></tr>`;
+    });
+    $('#gtable').innerHTML=h+'</tbody>';
+  }
+  draw();
+  [['aud','g-aud'],['drop','g-drop'],['long','g-long']].forEach(([k,id])=>$('#'+id).addEventListener('click',()=>{gSort=k;draw();}));
+  const miss=films.length-have.length;
+  const out=[];if(other)out.push(`3편 미만인 장르의 영화 ${other}편`);if(miss)out.push(`KOBIS에서 장르를 찾지 못한 ${miss}편`);
+  $('#gnote').innerHTML='<b>롱런 지수</b>는 개봉 1~4주 누적 관객을 1주차 관객으로 나눈 값입니다. 1.0이면 2주차부터 사실상 끝난 것이고, 4.0에 가까울수록 4주 내내 첫 주만큼 들었다는 뜻입니다. 2주차 드롭률은 전주 대비, 금~일 비중은 개봉 후 28일 기준입니다.'
+    +(out.length?`<br>${out.join('과 ')}은 표에서 빠졌습니다.`:'');
+})();
 
 /* ---------- progress + insight ---------- */
 const MONN=['1월','2월','3월','4월','5월','6월','7월','8월','9월','10월','11월','12월'];

@@ -44,15 +44,19 @@ const tpl = read('build/template.html');
 const data = read('data.json').trim();
 const insights = fs.existsSync(path.join(root, 'insight.md'))
   ? parseInsights(read('insight.md')) : [];
+const meta = fs.existsSync(path.join(root, 'meta.json')) ? read('meta.json').trim() : '{}';
+JSON.parse(meta);
 
 JSON.parse(data); // 깨진 JSON이면 여기서 멈춘다
 
 if ((tpl.match(/\/\*DATA\*\/null/g) || []).length !== 1) throw new Error('template.html: /*DATA*/null 자리가 정확히 하나여야 합니다');
 if ((tpl.match(/\/\*INSIGHT\*\/\[\]/g) || []).length !== 1) throw new Error('template.html: /*INSIGHT*/[] 자리가 정확히 하나여야 합니다');
+if ((tpl.match(/\/\*META\*\/\{\}/g) || []).length !== 1) throw new Error('template.html: /*META*/{} 자리가 정확히 하나여야 합니다');
 
 const html = tpl
   .replace('/*DATA*/null', data)
-  .replace('/*INSIGHT*/[]', JSON.stringify(insights));
+  .replace('/*INSIGHT*/[]', JSON.stringify(insights))
+  .replace('/*META*/{}', meta);
 
 // 문법 검사
 const js = html.match(/<script>([\s\S]*)<\/script>/)[1];
@@ -62,4 +66,5 @@ fs.writeFileSync(path.join(root, 'index.html'), html);
 
 const d = JSON.parse(data);
 const last = new Date(Date.UTC(2026, 0, 1) + (d.mkt.length - 1) * 864e5).toISOString().slice(0, 10);
-console.log(`index.html 생성 — 마지막 날짜 ${last}, 영화 ${d.films.length}편, 읽기 ${insights.length}개, ${html.length.toLocaleString()}바이트`);
+const mg = Object.values(JSON.parse(meta)).filter(v => v && v.g).length;
+console.log(`index.html 생성 — 마지막 날짜 ${last}, 영화 ${d.films.length}편, 장르 ${mg}편, 읽기 ${insights.length}개, ${html.length.toLocaleString()}바이트`);

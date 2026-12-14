@@ -511,8 +511,13 @@ $('#x-all').addEventListener('click',()=>{xcap=1e9;refreshLines();});
   q.placeholder='영화 검색 ('+films.length+'편)';
   function show(){
     const t=q.value.trim().toLowerCase().replace(/\s+/g,'');
-    const list=films.filter(f=>!t||(f.n+f.short).toLowerCase().replace(/\s+/g,'').includes(t)).sort((a,b)=>b.y-a.y).slice(0,8);
-    box.innerHTML=list.length?list.map(f=>{const on=sel.some(s=>s.id===f.id);return `<button type="button" class="qi" data-id="${f.id}"><span>${on?'✓ ':''}${f.n}</span><small>${f.dl} 개봉 · ${f.carry?'올해 ':''}${fmtMan(f.y)}</small></button>`;}).join(''):'<div class="qn">일치하는 영화가 없습니다. 1/1 이후 관객이 10만 명 이상인 영화만 담겨 있습니다.</div>';
+    // 검색어가 없으면 최근 개봉순 7편, 입력하면 관객 많은 순 8편
+    const byOpenDesc=(a,b)=>a.open<b.open?1:a.open>b.open?-1:b.y-a.y;
+    const list=t
+      ? films.filter(f=>(f.n+f.short).toLowerCase().replace(/\s+/g,'').includes(t)).sort((a,b)=>b.y-a.y).slice(0,8)
+      : films.slice().sort(byOpenDesc).slice(0,7);
+    const head=t?'':'<div class="qn">최근 개봉순</div>';
+    box.innerHTML=list.length?head+list.map(f=>{const on=sel.some(s=>s.id===f.id);return `<button type="button" class="qi" data-id="${f.id}"><span>${on?'✓ ':''}${f.n}</span><small>${f.dl} 개봉 · ${f.carry?'올해 ':''}${fmtMan(f.y)}</small></button>`;}).join(''):'<div class="qn">일치하는 영화가 없습니다. 1/1 이후 관객이 10만 명 이상인 영화만 담겨 있습니다.</div>';
     box.hidden=false;}
   q.addEventListener('input',show);q.addEventListener('focus',show);
   q.addEventListener('keydown',e=>{if(e.key==='Escape'){box.hidden=true;q.blur();}});

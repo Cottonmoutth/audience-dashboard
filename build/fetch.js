@@ -49,6 +49,23 @@ function parseRows(html) {
   return rows;
 }
 
+/** 일시적인 네트워크 오류로 전체가 죽지 않도록 몇 번 다시 해 본다.
+    2026-12-21에 Actions가 openSession의 첫 fetch에서 'fetch failed'로 두 번 연속 죽었다. */
+async function retry(label, times, fn) {
+  let last;
+  for (let t = 1; t <= times; t++) {
+    try { return await fn(); }
+    catch (e) {
+      last = e;
+      if (t < times) {
+        console.log(`  ${label} ${t}차 실패 (${e.message}) — ${2 * t}초 뒤 다시 시도`);
+        await sleep(2000 * t);
+      }
+    }
+  }
+  throw last;
+}
+
 async function openSession() {
   const res = await fetch(BASE + PAGE, { headers: { 'User-Agent': UA } });
   if (!res.ok) throw new Error(`조회 화면을 열 수 없습니다 (HTTP ${res.status})`);
@@ -103,8 +120,8 @@ async function collect(s, days, label) {
   let end = process.argv[2] || kstYesterday();
   console.log(`수집 ${YEAR_START} ~ ${end}`);
 
-  const s = await openSession();
-  const Y = await collect(s, range(YEAR_START, end), '올해');
+  const s = await retry('조회 화면 열기', 4, openSession);
+  const Y = await retry('올해 수집', 2, () => collect(s, range(YEAR_START, end), '올해'));
 
   // 마지막 날이 아직 집계 전이면 하루 뒤로 물린다
   while (end > YEAR_START && (Y[end] || []).length < MIN_ROWS) {
@@ -130,7 +147,7 @@ async function collect(s, days, label) {
   if (carry.length) {
     const start = carry.map(f => f.open).sort()[0];
     console.log(`지난해 개봉작 ${carry.length}편 — ${start} ~ 2025-12-31 추가 수집`);
-    Z = await collect(s, range(start, '2025-12-31'), '지난해');
+    Z = await retry('지난해 수집', 2, () => collect(s, range(start, '2025-12-31'), '지난해'));
   }
 
   // 집계

@@ -220,8 +220,13 @@ async function collect(s, days, label) {
       if (prev.mkt[i] > 0 && Math.abs(mkt[i] - prev.mkt[i]) / prev.mkt[i] > 0.05) drift++;
     }
     if (drift > 3) throw new Error(`과거 ${drift}일의 값이 5% 넘게 달라졌습니다 — 수집이 잘못된 것 같습니다`);
-    const jump = Math.max(40, Math.round(prev.films.length * 0.2));
-    if (out.length > prev.films.length + jump) throw new Error(`영화가 갑자기 ${prev.films.length} -> ${out.length}편으로 늘었습니다`);
+    // 수집 하한을 바꾼 날은 편수가 크게 뛰는 게 정상이므로 이 검사를 건너뛴다.
+    if (prev.info?.explore === EXPLORE_FLOOR) {
+      const jump = Math.max(40, Math.round(prev.films.length * 0.2));
+      if (out.length > prev.films.length + jump) throw new Error(`영화가 갑자기 ${prev.films.length} -> ${out.length}편으로 늘었습니다`);
+    } else {
+      console.log(`  수집 하한이 ${prev.info?.explore ?? '(기록 없음)'} -> ${EXPLORE_FLOOR} 로 바뀌어 편수 급증 검사를 건너뜁니다`);
+    }
   }
 
   const info = {

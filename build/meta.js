@@ -41,9 +41,13 @@ function pick(list, name, open) {
 }
 
 (async () => {
-  const todo = films.filter(f => !meta[f.n + '|' + f.open]);
+  // v2 = 상세 조회(searchMovieInfo)까지 마친 항목. 그 전에 받아 둔 것은 등급·제작국·상영시간이
+  // 비어 있으므로 한 번 더 받는다. 못 찾은 영화(miss)는 다시 시도하지 않는다.
+  const SCHEMA = 2;
+  const todo = films.filter(f => { const e = meta[f.n + '|' + f.open]; return !e || (!e.miss && (e.v || 0) < SCHEMA); });
+  const refill = todo.filter(f => meta[f.n + '|' + f.open]).length;
   if (!todo.length) { console.log(`메타 ${Object.keys(meta).length}편 — 새로 받을 영화 없음`); return; }
-  console.log(`메타 수집 ${todo.length}편 (보유 ${Object.keys(meta).length}편)`);
+  console.log(`메타 수집 ${todo.length}편 (보유 ${Object.keys(meta).length}편, 이 중 스키마 보강 ${refill}편)`);
 
   let ok = 0; const missed = [];
   for (const f of todo) {
@@ -80,6 +84,7 @@ function pick(list, name, open) {
     const alt = (m.genreAlt || '').split(',').map(s => s.trim()).filter(Boolean);
     const all = [...new Set([...(genres.length ? genres : alt)])];
     meta[f.n + '|' + f.open] = {
+      v: SCHEMA,
       cd: m.movieCd,
       g: m.repGenreNm || all[0] || '',                         // 대표 장르 (규칙 1→2)
       ga: all,                                                  // 장르 태그 전체

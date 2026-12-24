@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-/* 3회차. KOBIS 일별 좌석점유율(findDailySeatTicketList.do)에서 영화별·일별 좌석 데이터를
-   받을 수 있는지 확인한다. 저장하지 않는다. */
+/* 4회차. 좌석 페이지에 올바른 날짜 파라미터(startDate/endDate)를 넣어 하루치가 나오는지,
+   박스오피스 관객수와 일치하는지 확인한다. */
 'use strict';
 const BASE='https://www.kobis.or.kr';
 const BOX='/kobis/business/stat/boxs/findDailyBoxOfficeList.do';
@@ -9,65 +9,71 @@ const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, l
 const DAY=process.argv[2]||'2026-12-20';
 const ENT={nbsp:' ',amp:'&',lt:'<',gt:'>',quot:'"','#39':"'"};
 const text=h=>h.replace(/<[^>]*>/g,'').replace(/&(nbsp|amp|lt|gt|quot|#39);/g,(_,e)=>ENT[e]).replace(/\s+/g,' ').trim();
-
-function cols(html){
- const th=(html.match(/<thead[\s\S]*?<\/thead>/i)||[''])[0];
- return [...th.matchAll(/<th(?:\s[^>]*)?>([\s\S]*?)<\/th>/gi)].map(m=>text(m[1]).replace(/\s*오름차순\s*내림차순$/,'')).filter(Boolean);
-}
-function rows(html){
- const out=[];
- for(const tr of html.split(/<tr[\s>]/i).slice(1)){
+const N=v=>Number(String(v).replace(/[^0-9-]/g,''))||0;
+const rows=(html,len)=>{const o=[];for(const tr of html.split(/<tr[\s>]/i).slice(1)){
   const b=tr.split(/<\/tr>/i)[0];
   const c=[...b.matchAll(/<t([dh])(?:\s[^>]*)?>([\s\S]*?)<\/t\1>/gi)].map(m=>text(m[2]));
-  if(c.length>=6&&c.some(v=>/^[\d,]{2,}$/.test(v)))out.push(c);
- }
- return out;
+  if(c.length===len)o.push(c);}return o;};
+
+async function session(path){
+  const r=await fetch(BASE+path,{headers:{'User-Agent':UA}});
+  const h=await r.text();
+  return {cookie:(r.headers.getSetCookie?.()||[]).map(c=>c.split(';')[0]).join('; '),
+          tok:(h.match(/name=["']CSRFToken["'][^>]*value=["']([^"']+)["']/i)||[])[1]};
+}
+async function post(path,s,params){
+  const r=await fetch(BASE+path,{method:'POST',headers:{'User-Agent':UA,
+    'Content-Type':'application/x-www-form-urlencoded',Referer:BASE+path,Cookie:s.cookie},
+    body:new URLSearchParams({CSRFToken:s.tok,...params})});
+  return r.text();
 }
 
 (async()=>{
- // 1) 페이지 열기
- const r0=await fetch(BASE+SEAT,{headers:{'User-Agent':UA}});
- console.log('GET',SEAT,'→ HTTP',r0.status);
- if(!r0.ok){console.log('페이지를 열 수 없음. 중단.');return;}
- const html0=await r0.text();
- const cookie=(r0.headers.getSetCookie?.()||[]).map(c=>c.split(';')[0]).join('; ');
- const tok=(html0.match(/name=["']CSRFToken["'][^>]*value=["']([^"']+)["']/i)||[])[1];
- console.log('CSRFToken:',tok?'있음':'없음');
+ const s=await session(SEAT);
+ const tries=[
+  {label:'A: startDate/endDate + dmlMode=search',p:{loadEnd:'0',searchType:'search',dmlMode:'search',startDate:DAY,endDate:DAY,sMovName:'',sMovLang:'',repNationCd:'',wideareaCd:''}},
+  {label:'B: startDate/endDate 만',p:{loadEnd:'0',searchType:'search',startDate:DAY,endDate:DAY,sMovName:'',sMovLang:'',repNationCd:'',wideareaCd:''}},
+ ];
+ let good=null;
+ for(const t of tries){
+  const h=await post(SEAT,s,t.p);
+  const R=rows(h,10);
+  const top=R[0]||[];
+  console.log(`\n--- ${t.label}`);
+  console.log(`   행 ${R.length} | 1위 ${top[1]||'?'} 관객 ${top[8]||'?'} 좌석수 ${top[5]||'?'} 판매율 ${top[3]||'?'} 점유율 ${top[4]||'?'}`);
+  if(R.length&&R.length<400&&!good)good={...t,R};
+ }
+ if(!good){console.log('\n하루치로 좁혀지지 않음. 중단.');return;}
 
- console.log('\n===== 폼 입력 필드 =====');
- const names=new Set();
- for(const m of html0.matchAll(/<(input|select)[^>]*name=["']([^"']+)["'][^>]*>/gi))names.add(m[2]);
- console.log(' ',[...names].join(', ')||'(없음)');
+ console.log(`\n===== 채택: ${good.label} =====`);
+ const sb=await session(BOX);
+ const hb=await post(BOX,sb,{loadEnd:'0',searchType:'search',sSearchFrom:DAY,sSearchTo:DAY,sMultiMovieYn:'',sRepNationCd:'',sWideAreaCd:''});
+ const B=rows(hb,12).filter(c=>/^[\d,]+$/.test((c[7]||'').trim()));
+ const clean=t=>t.replace(/\s*(동일|New|신규|\d+\s*(상승|하락))$/,'').trim();
+ const bmap=new Map(B.map(c=>[clean(c[1])+'|'+c[2],{aud:N(c[7]),scr:N(c[10])}]));
+ console.log(`박스오피스 ${B.length}행 / 좌석 ${good.R.length}행`);
 
- console.log('\n===== 머리글 (GET 상태) =====');
- console.log(' ',cols(html0).join(' | ')||'(thead 없음)');
+ let match=0,mismatch=0,only=0;const ex=[];
+ for(const c of good.R){
+  const k=clean(c[1])+'|'+c[2], b=bmap.get(k);
+  if(!b){only++;continue;}
+  if(b.aud===N(c[8]))match++; else {mismatch++;if(ex.length<3)ex.push(`${c[1]}: 좌석표 ${c[8]} vs 박스 ${b.aud}`);}
+ }
+ console.log(`관객수 일치 ${match} / 불일치 ${mismatch} / 좌석표에만 ${only}`);
+ ex.forEach(e=>console.log('   '+e));
 
- // 2) 박스오피스와 같은 파라미터로 POST
- const body=new URLSearchParams({CSRFToken:tok||'',loadEnd:'0',searchType:'search',
-   sSearchFrom:DAY,sSearchTo:DAY,sMultiMovieYn:'',sRepNationCd:'',sWideAreaCd:''});
- const r=await fetch(BASE+SEAT,{method:'POST',headers:{'User-Agent':UA,
-   'Content-Type':'application/x-www-form-urlencoded',Referer:BASE+SEAT,
-   ...(cookie?{Cookie:cookie}:{})},body});
- console.log('\nPOST →  HTTP',r.status);
- const h=await r.text();
- const C=cols(h), R=rows(h);
- console.log('\n===== 머리글 (POST 결과) =====');
- C.forEach((c,i)=>console.log(`  [${i}] ${c}`));
- console.log('\n===== 상위 3행 =====');
- R.slice(0,3).forEach(c=>console.log('  '+c.map((v,i)=>`[${i}]${v}`).join('  ')));
- console.log('\n총 행 수:',R.length);
- console.log('좌석 관련 단어:',['좌석판매율','좌석점유율','좌석수','총좌석'].map(k=>k+'='+(h.includes(k)?'O':'X')).join(' '));
+ console.log('\n===== 지표 정의 검산 (상위 5) =====');
+ const tot=good.R.reduce((a,c)=>a+N(c[5]),0);
+ good.R.slice(0,5).forEach(c=>{
+  const seats=N(c[5]),aud=N(c[8]);
+  console.log(`  ${c[1].slice(0,20)} | 판매율 표기 ${c[3]} vs 관객/좌석 ${(aud/seats*100).toFixed(1)}% | 점유율 표기 ${c[4]} vs 좌석/전체 ${(seats/tot*100).toFixed(1)}%`);
+ });
+ console.log(`  (전체 좌석수 합계 ${tot.toLocaleString()})`);
 
- // 3) 영화명 칸이 박스오피스와 맞는지
- console.log('\n===== 박스오피스와 영화명 대조 =====');
- const rb=await fetch(BASE+BOX,{headers:{'User-Agent':UA}});
- const hb0=await rb.text();
- const cb=(rb.headers.getSetCookie?.()||[]).map(c=>c.split(';')[0]).join('; ');
- const tb=(hb0.match(/name=["']CSRFToken["'][^>]*value=["']([^"']+)["']/i)||[])[1];
- const bb=new URLSearchParams({CSRFToken:tb,loadEnd:'0',searchType:'search',sSearchFrom:DAY,sSearchTo:DAY,sMultiMovieYn:'',sRepNationCd:'',sWideAreaCd:''});
- const hb=await (await fetch(BASE+BOX,{method:'POST',headers:{'User-Agent':UA,'Content-Type':'application/x-www-form-urlencoded',Referer:BASE+BOX,Cookie:cb},body:bb})).text();
- const boxTitles=rows(hb).filter(c=>c.length===12).slice(0,5).map(c=>c[1].replace(/\s*(동일|New|신규|\d+\s*(상승|하락))$/,'').trim());
- console.log('  박스오피스 상위5:',boxTitles.join(' / '));
- const seatTitles=R.slice(0,5).map(c=>c.find(v=>v&&!/^[\d,.%()+-]+$/.test(v)&&v.length>1)||'?');
- console.log('  좌석표 상위5   :',seatTitles.join(' / '));
+ console.log('\n===== 과거 날짜도 되는지 =====');
+ for(const d of ['2026-08-08','2026-03-15','2026-01-10']){
+  const h=await post(SEAT,s,{...good.p,startDate:d,endDate:d});
+  const R=rows(h,10);
+  console.log(`  ${d}: ${R.length}행, 1위 ${(R[0]||[])[1]||'?'} 좌석수 ${(R[0]||[])[5]||'?'}`);
+ }
 })().catch(e=>{console.error('실패:',e.message);process.exit(1);});

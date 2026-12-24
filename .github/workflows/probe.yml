@@ -7,6 +7,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: '20' }
-      - run: node build/probe.js 2026-12-20
+      - run: node build/probe.js 2026-12-23
         env:
           KOBIS_API_KEY: ${{ secrets.KOBIS_API_KEY }}

@@ -14,7 +14,13 @@ const PAGE = '/kobis/business/stat/boxs/findDailyBoxOfficeList.do';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
 const YEAR_START = '2026-01-01';
 const MIN_ROWS = 30;      // 이보다 적으면 그날은 미집계로 본다
-const MIN_AUDIENCE = 100000;
+// 세 층의 기준. 화면에서 전환하고, 수집은 가장 낮은 층까지 한 번에 한다.
+const CORE_FLOOR    = 100000;  // 핵심
+const EXT_FLOOR     =  50000;  // 확장
+const EXPLORE_FLOOR =  10000;  // 탐색 (수집 하한)
+// 지난해 개봉작은 개봉일까지 거슬러 받아야 곡선이 맞는다. 그 비용 때문에 확장 층부터만 받는다.
+// 1만~5만 구간의 지난해 개봉작은 아예 넣지 않는다 (곡선 앞부분이 비어 비교가 불가능하므로).
+const CARRY_FLOOR   = EXT_FLOOR;
 const WORKERS = 4;
 
 const day = ms => new Date(ms).toISOString().slice(0, 10);
@@ -152,37 +158,42 @@ async function collect(s, days, label) {
 
   // 집계
   const films = {}, mkt = [];
+  const put = (k, n, op, d, a, sc, sh) => {
+    (films[k] ??= { n, open: op, rows: {}, scr: {}, shw: {}, y26: 0 });
+    films[k].rows[d] = a; films[k].scr[d] = sc; films[k].shw[d] = sh;
+  };
   for (const d of Object.keys(Y).sort()) {
     let t = 0;
-    for (const [n, op, a] of Y[d]) {
+    for (const [n, op, a, sc, sh] of Y[d]) {
       t += a;
       const k = n + '|' + op;
-      (films[k] ??= { n, open: op, rows: {}, y26: 0 });
-      films[k].rows[d] = a;
+      put(k, n, op, d, a, sc, sh);
       films[k].y26 += a;
     }
     mkt.push(t);
   }
   for (const d of Object.keys(Z)) {
-    for (const [n, op, a] of Z[d]) {
+    for (const [n, op, a, sc, sh] of Z[d]) {
       const k = n + '|' + op;
-      if (films[k] && films[k].open < YEAR_START) films[k].rows[d] = a;
+      if (films[k] && films[k].open < YEAR_START) put(k, n, op, d, a, sc, sh);
     }
   }
 
   const out = [];
   for (const k of Object.keys(films)) {
     const f = films[k];
-    if (f.y26 < MIN_AUDIENCE) continue;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(f.open) || f.open < '2025-01-01') continue;
-    let pre = 0; const a = [];
+    const isCarry = f.open < YEAR_START;
+    if (f.y26 < (isCarry ? CARRY_FLOOR : EXPLORE_FLOOR)) continue;
+    let pre = 0; const a = [], s = [], h = [];
     for (const [d, v] of Object.entries(f.rows)) {
       const i = (parse(d) - parse(f.open)) / 864e5;
-      if (i < 0) pre += v; else a[i] = v;
+      if (i < 0) { pre += v; continue; }
+      a[i] = v; s[i] = f.scr[d] || 0; h[i] = f.shw[d] || 0;
     }
-    for (let i = 0; i < a.length; i++) if (a[i] == null) a[i] = 0;
-    const o = { n: f.n, open: f.open, pre, a };
-    if (f.open < YEAR_START) o.y26 = f.y26;
+    for (let i = 0; i < a.length; i++) { if (a[i] == null) a[i] = 0; if (s[i] == null) s[i] = 0; if (h[i] == null) h[i] = 0; }
+    const o = { n: f.n, open: f.open, pre, a, s, h };
+    if (isCarry) o.y26 = f.y26;
     out.push(o);
   }
   out.sort((x, y) => x.open < y.open ? -1 : x.open > y.open ? 1 : 0);
@@ -190,7 +201,8 @@ async function collect(s, days, label) {
   // 검증 — 하나라도 어긋나면 쓰지 않는다
   const expect = range(YEAR_START, end).length;
   if (mkt.length !== expect) throw new Error(`mkt 길이 ${mkt.length}, 기대 ${expect}`);
-  if (out.length < 60) throw new Error(`영화 ${out.length}편 — 너무 적습니다`);
+  if (out.length < 200) throw new Error(`영화 ${out.length}편 — 너무 적습니다 (탐색 하한 1만 기준 250편 안팎이어야 합니다)`);
+  if (!out.some(f => f.s.some(v => v > 0))) throw new Error('스크린수가 전부 0입니다 — 파서를 확인하세요');
   if (!out.some(f => f.open < YEAR_START)) throw new Error('지난해 개봉작이 하나도 없습니다');
   if (mkt.some(v => v <= 0)) throw new Error('관객수가 0인 날이 있습니다');
   const dirty = out.find(f => /[<>"]|class=/.test(f.n));
@@ -208,10 +220,19 @@ async function collect(s, days, label) {
       if (prev.mkt[i] > 0 && Math.abs(mkt[i] - prev.mkt[i]) / prev.mkt[i] > 0.05) drift++;
     }
     if (drift > 3) throw new Error(`과거 ${drift}일의 값이 5% 넘게 달라졌습니다 — 수집이 잘못된 것 같습니다`);
-    if (out.length > prev.films.length + 15) throw new Error(`영화가 갑자기 ${prev.films.length} -> ${out.length}편으로 늘었습니다`);
+    const jump = Math.max(40, Math.round(prev.films.length * 0.2));
+    if (out.length > prev.films.length + jump) throw new Error(`영화가 갑자기 ${prev.films.length} -> ${out.length}편으로 늘었습니다`);
   }
 
-  fs.writeFileSync(prevPath, JSON.stringify({ films: out, mktStart: YEAR_START, mkt }));
+  const info = {
+    end,                                   // 데이터 기준일 (전일 집계)
+    collected: new Date().toISOString(),   // 수집을 마친 시각 (UTC)
+    core: CORE_FLOOR, ext: EXT_FLOOR, explore: EXPLORE_FLOOR, carry: CARRY_FLOOR
+  };
+  fs.writeFileSync(prevPath, JSON.stringify({ films: out, mktStart: YEAR_START, mkt, info }));
   const total = mkt.reduce((a, b) => a + b, 0);
-  console.log(`data.json 저장 — ${end}까지 ${mkt.length}일, 영화 ${out.length}편, 누적 ${(total / 1e4).toLocaleString('ko-KR', { maximumFractionDigits: 0 })}만`);
+  const tier = t => out.filter(f => (f.y26 ?? (f.a.reduce((x, y) => x + y, 0) + f.pre)) >= t).length;
+  console.log(`data.json 저장 — ${end}까지 ${mkt.length}일, 누적 ${(total / 1e4).toLocaleString('ko-KR', { maximumFractionDigits: 0 })}만`);
+  console.log(`  층별 편수 — 핵심(10만+) ${tier(CORE_FLOOR)} / 확장(5만+) ${tier(EXT_FLOOR)} / 탐색(1만+) ${out.length}`);
+  console.log(`  지난해 개봉작 ${out.filter(f => f.open < YEAR_START).length}편, 스크린수 있는 영화 ${out.filter(f => f.s.some(v => v > 0)).length}편`);
 })().catch(e => { console.error('실패:', e.message); process.exit(1); });

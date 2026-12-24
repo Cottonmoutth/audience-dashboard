@@ -9,7 +9,14 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const API = 'https://www.kobis.or.kr/kobisopenapi/webservice/rest/movie/searchMovieList.json';
+const API  = 'https://www.kobis.or.kr/kobisopenapi/webservice/rest/movie/searchMovieList.json';
+const INFO = 'https://www.kobis.or.kr/kobisopenapi/webservice/rest/movie/searchMovieInfo.json';
+
+/* 대표 장르 선정 규칙 (문서화)
+   1) KOBIS 목록 API의 repGenreNm 을 그대로 쓴다. KOBIS가 정한 대표 장르다.
+   2) 비어 있으면 상세 API genres 배열의 첫 번째를 쓴다.
+   3) 그래도 없으면 대표 장르 없음으로 두고 집계에서 제외한다.
+   나머지 장르는 전부 태그(ga)로 따로 보관하며, 집계에서 중복으로 세지 않는다. */
 const KEY = process.env.KOBIS_API_KEY;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const norm = s => s.replace(/\s+/g, '').toLowerCase();
@@ -56,23 +63,43 @@ function pick(list, name, open) {
       }
     }
     if (!m) { missed.push(f.n); meta[f.n + '|' + f.open] = { miss: true }; continue; }
-    const comp = m.companys || [];
+    // 상세 정보(등급·장르 전체·국가 전체·상영시간)는 movieCd 로 한 번 더 받는다.
+    let info = null;
+    for (let t = 0; t < 2 && !info; t++) {
+      try {
+        const r = await fetch(`${INFO}?key=${KEY}&movieCd=${m.movieCd}`);
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const j = await r.json();
+        if (j.faultInfo) throw new Error('API: ' + j.faultInfo.message);
+        info = j.movieInfoResult?.movieInfo || null;
+      } catch (e) { if (t === 1) console.log(`  ! 상세 ${f.n}: ${e.message}`); await sleep(500); }
+    }
+    const comp = (info?.companys || m.companys || []);
     const part = k => comp.filter(c => (c.companyPartNm || '').includes(k)).map(c => c.companyNm);
+    const genres = (info?.genres || []).map(g => g.genreNm).filter(Boolean);
+    const alt = (m.genreAlt || '').split(',').map(s => s.trim()).filter(Boolean);
+    const all = [...new Set([...(genres.length ? genres : alt)])];
     meta[f.n + '|' + f.open] = {
       cd: m.movieCd,
-      g: m.repGenreNm || '',
-      ga: (m.genreAlt || '').split(',').map(s => s.trim()).filter(Boolean),
-      nat: m.repNationNm || '',
+      g: m.repGenreNm || all[0] || '',                         // 대표 장르 (규칙 1→2)
+      ga: all,                                                  // 장르 태그 전체
+      nat: m.repNationNm || (info?.nations || [])[0]?.nationNm || '',
+      nats: (info?.nations || []).map(x => x.nationNm).filter(Boolean),
+      grade: [...new Set((info?.audits || []).map(a => a.watchGradeNm).filter(Boolean))][0] || '',
+      tm: Number(info?.showTm) || 0,
       dir: (m.directors || []).map(d => d.peopleNm),
       dist: part('배급')[0] || '',
       prod: part('제작')[0] || ''
     };
+    if (!info) meta[f.n + '|' + f.open].noInfo = true;
     ok++;
     await sleep(120);
   }
 
   fs.writeFileSync(metaPath, JSON.stringify(meta, null, 0));
-  const withGenre = Object.values(meta).filter(v => v.g).length;
-  console.log(`meta.json 저장 — 새로 ${ok}편, 전체 ${Object.keys(meta).length}편 중 장르 있는 영화 ${withGenre}편`);
+  const V = Object.values(meta);
+  const cnt = k => V.filter(v => v && v[k]).length;
+  console.log(`meta.json 저장 — 새로 ${ok}편, 전체 ${V.length}편`);
+  console.log(`  연결 성공 ${V.filter(v => v && !v.miss).length}편 / 장르 ${cnt('g')} / 등급 ${cnt('grade')} / 제작국 ${cnt('nat')} / 배급사 ${cnt('dist')}`);
   if (missed.length) console.log(`  못 찾은 영화 ${missed.length}편: ${missed.slice(0, 8).join(', ')}`);
 })().catch(e => { console.error('메타 수집 실패:', e.message); process.exit(1); });

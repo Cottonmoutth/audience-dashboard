@@ -148,7 +148,7 @@ async function collect(s, days, label) {
   }
   const carry = Object.values(tally).filter(f =>
     /^\d{4}-\d{2}-\d{2}$/.test(f.open) &&
-    f.open < YEAR_START && f.open >= '2025-01-01' && f.t >= MIN_AUDIENCE);
+    f.open < YEAR_START && f.open >= '2025-01-01' && f.t >= CARRY_FLOOR);
   let Z = {};
   if (carry.length) {
     const start = carry.map(f => f.open).sort()[0];

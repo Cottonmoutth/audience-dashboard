@@ -615,7 +615,7 @@ $('#x-all').addEventListener('click',()=>{xcap=1e9;refreshLines();});
     const list=t
       ? P.filter(f=>(f.n+f.short).toLowerCase().replace(/\s+/g,'').includes(t)).sort((a,b)=>b.y-a.y).slice(0,8)
       : P.slice().sort(byNew).slice(0,7);
-    const head=t?'':`<div class="qn">${TIERLABEL()} 기준에 새로 들어온 순</div>`;
+    const head=t?'':'<div class="qn">새로 들어온 순</div>';
     box.innerHTML=list.length?head+list.map(f=>{const on=sel.some(s=>s.id===f.id);const e=t?null:entered(f,FL);
       return `<button type="button" class="qi" data-id="${f.id}"><span>${on?'✓ ':''}${f.n}</span><small>${t||!e?f.dl+' 개봉':md(new Date(e))+' 진입'} · ${f.carry?'올해 ':''}${fmtMan(f.y)}</small></button>`;}).join(''):`<div class="qn">이 기준에 일치하는 영화가 없습니다. 지금은 ${TIERLABEL()} 기준이고, 더 작은 영화는 '탐색'으로 바꾸면 나옵니다.</div>`;
     box.hidden=false;}

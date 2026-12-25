@@ -158,6 +158,13 @@ details{margin-top:14px;border-top:1px solid var(--border);padding-top:10px}
 #findbox[open] > summary .chev{transform:rotate(45deg);top:-3px}
 #findbox:not([open]) > .finds{display:none}
 #findbox:not([open]) > summary{margin-bottom:0}
+#grpbox{margin:0;border:0;padding:0}
+#grpbox > summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:9px;margin:0;flex-wrap:wrap}
+#grpbox > summary::-webkit-details-marker{display:none}
+#grpbox > summary h2{margin:0}
+#grpbox > summary:hover h2{color:var(--ink2)}
+#grpbox[open] > summary{margin-bottom:12px}
+.gsum{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 summary{cursor:pointer;font-size:13px;color:var(--ink2)}
 details .scroll{max-height:360px;overflow-y:auto;margin-top:8px}
 details th{position:sticky;top:0;background:var(--surface)}
@@ -243,15 +250,17 @@ details td:first-child,details th:first-child{position:static}
   </section>
 
   <section class="panel" aria-labelledby="h-grp" id="grpsec" hidden>
-    <h2 id="h-grp">유형별 관객 패턴</h2>
+   <details id="grpbox">
+    <summary><h2 id="h-grp">유형별 관객 패턴</h2><span class="chev" aria-hidden="true"></span><span class="gsum" id="grpsum"></span></summary>
     <p class="sub" style="max-width:none">KOBIS 영화정보의 대표 장르·제작국·관람등급으로 묶었습니다. 대표 장르는 KOBIS가 정한 값을 그대로 쓰고, 없으면 장르 목록의 첫 번째를 씁니다. 나머지 장르는 태그로만 두고 중복해서 세지 않습니다.</p>
     <div class="ctrls">
       <div class="seg" role="group" aria-label="구분"><button type="button" id="d-genre" aria-pressed="true">장르</button><button type="button" id="d-nat" aria-pressed="false">제작국</button><button type="button" id="d-grade" aria-pressed="false">관람등급</button></div>
-      <div class="seg" role="group" aria-label="정렬"><button type="button" id="g-aud" aria-pressed="true">관객 많은 순</button><button type="button" id="g-drop" aria-pressed="false">덜 떨어진 순</button><button type="button" id="g-long" aria-pressed="false">오래 가는 순</button></div>
+      <div class="seg" role="group" aria-label="정렬"><button type="button" id="g-aud" aria-pressed="true">관객 많은 순</button><button type="button" id="g-drop" aria-pressed="false">낙폭 작은 순</button><button type="button" id="g-long" aria-pressed="false">롱런 순</button></div>
     </div>
     <p class="cmeta" id="cm-grp"></p>
     <div class="scroll"><table class="hm" id="gtable"></table></div>
     <p class="sub" id="gnote" style="margin:10px 0 0;max-width:none"></p>
+   </details>
   </section>
 
   <section class="panel" aria-labelledby="h-scr" id="scrsec">
@@ -355,6 +364,10 @@ films.forEach((f,i)=>{
   f.thin=f.w1done&&f.w1<THIN;           // 첫 7일이 작아 비율 지표가 튀는 작품
   f.scrPeak=f.s.length?Math.max(0,...f.s.slice(0,7)):0;   // 개봉 첫 7일 최대 스크린
   const tS=sum(f.s.slice(0,f.endDay+1)),tH=sum(f.h.slice(0,f.endDay+1));
+  // 대시보드에 마지막으로 값이 들어온 날. 검색창 기본 정렬에 쓴다.
+  f.lastIdx=-1;for(let i=f.a.length-1;i>=0;i--){if(f.a[i]>0){f.lastIdx=i;break;}}
+  f.lastDate=f.lastIdx>=0?addDays(f.openD,f.lastIdx):f.openD;
+  f.lastAud=f.lastIdx>=0?f.a[f.lastIdx]:0;
   f.perScr=tS>0?f.total/tS:null;        // 스크린·일당 관객
   f.perShw=tH>0?f.total/tH:null;        // 상영 1회당 관객
 });
@@ -587,11 +600,13 @@ $('#x-all').addEventListener('click',()=>{xcap=1e9;refreshLines();});
     // 검색어가 없으면 최근 개봉순 7편, 입력하면 관객 많은 순 8편
     const byOpenDesc=(a,b)=>a.open<b.open?1:a.open>b.open?-1:b.y-a.y;
     const P=pool();
+    // 기본 목록은 개봉일이 아니라 '가장 최근에 집계가 들어온 순'. 같은 날이면 그날 관객이 많은 순.
+    const byFresh=(a,b)=>(b.lastDate-a.lastDate)||(b.lastAud-a.lastAud);
     const list=t
       ? P.filter(f=>(f.n+f.short).toLowerCase().replace(/\s+/g,'').includes(t)).sort((a,b)=>b.y-a.y).slice(0,8)
-      : P.slice().sort(byOpenDesc).slice(0,7);
-    const head=t?'':'<div class="qn">최근 개봉순</div>';
-    box.innerHTML=list.length?head+list.map(f=>{const on=sel.some(s=>s.id===f.id);return `<button type="button" class="qi" data-id="${f.id}"><span>${on?'✓ ':''}${f.n}</span><small>${f.dl} 개봉 · ${f.carry?'올해 ':''}${fmtMan(f.y)}</small></button>`;}).join(''):`<div class="qn">이 기준에 일치하는 영화가 없습니다. 지금은 ${TIERLABEL()} 기준이고, 더 작은 영화는 '탐색'으로 바꾸면 나옵니다.</div>`;
+      : P.slice().sort(byFresh).slice(0,7);
+    const head=t?'':`<div class="qn">${md(lastD)} 기준 최신 집계순 · ${TIERLABEL()}</div>`;
+    box.innerHTML=list.length?head+list.map(f=>{const on=sel.some(s=>s.id===f.id);return `<button type="button" class="qi" data-id="${f.id}"><span>${on?'✓ ':''}${f.n}</span><small>${t?f.dl+' 개봉':md(f.lastDate)+' '+fmtMan(f.lastAud)} · ${f.carry?'올해 ':''}${fmtMan(f.y)}</small></button>`;}).join(''):`<div class="qn">이 기준에 일치하는 영화가 없습니다. 지금은 ${TIERLABEL()} 기준이고, 더 작은 영화는 '탐색'으로 바꾸면 나옵니다.</div>`;
     box.hidden=false;}
   q.addEventListener('input',show);q.addEventListener('focus',show);
   q.addEventListener('keydown',e=>{if(e.key==='Escape'){box.hidden=true;q.blur();}});
@@ -780,6 +795,7 @@ function renderGroups(){
   else if(gSort==='drop')r.sort((a,b)=>(b.d?.med??-9)-(a.d?.med??-9));
   else r.sort((a,b)=>(b.l?.med??-9)-(a.l?.med??-9));
   cmeta('#cm-grp',sum(rows.map(x=>x.n)),`${TIERLABEL()} · ${D.label} 기준 · ${D.min}편 미만 그룹 제외 · 괄호는 사분위 범위`);
+  $('#grpsum').textContent=`${D.label} ${rows.length}개 · ${sum(rows.map(x=>x.n))}편`;
   let h=`<thead><tr><th>${D.label}</th><th>편수</th><th>총 관객</th><th>편당 관객<br><small style="font-weight:400">중앙값</small></th><th>2주차 드롭률<br><small style="font-weight:400">중앙값</small></th><th>개봉 4주 금~일</th><th>롱런 지수<br><small style="font-weight:400">중앙값</small></th></tr></thead><tbody>`;
   r.forEach(x=>{
     const few=x.n<5;

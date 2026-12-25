@@ -338,6 +338,7 @@ const fmtMan=n=>n>=10000?(n/10000).toLocaleString('ko-KR',{maximumFractionDigits
 const fp=v=>(v>=0?'+':'−')+Math.abs(Math.round(v*100))+'%';
 const LAST=iso(addDays(ymd(DATA.mktStart),DATA.mkt.length-1));
 const INFO=DATA.info||{};
+const Y0=ymd('2026-01-01').getTime();
 // 세 층의 기준값은 수집 쪽에서 받아 쓴다. 화면에 숫자를 박아 두지 않는다.
 const FLOORS={core:INFO.core??100000,ext:INFO.ext??50000,exp:INFO.explore??10000};
 // 첫 7일 관객이 이 값보다 작으면 유지력·드롭률이 크게 튀므로 주의 표시를 붙인다.
@@ -364,10 +365,11 @@ films.forEach((f,i)=>{
   f.thin=f.w1done&&f.w1<THIN;           // 첫 7일이 작아 비율 지표가 튀는 작품
   f.scrPeak=f.s.length?Math.max(0,...f.s.slice(0,7)):0;   // 개봉 첫 7일 최대 스크린
   const tS=sum(f.s.slice(0,f.endDay+1)),tH=sum(f.h.slice(0,f.endDay+1));
-  // 대시보드에 마지막으로 값이 들어온 날. 검색창 기본 정렬에 쓴다.
-  f.lastIdx=-1;for(let i=f.a.length-1;i>=0;i--){if(f.a[i]>0){f.lastIdx=i;break;}}
-  f.lastDate=f.lastIdx>=0?addDays(f.openD,f.lastIdx):f.openD;
-  f.lastAud=f.lastIdx>=0?f.a[f.lastIdx]:0;
+  // 올해 누적 관객 곡선. 어느 날 어느 기준을 넘었는지(= 그 층에 새로 들어온 날) 계산하는 데 쓴다.
+  // 지난해 개봉작은 1/1부터만 센다. 올해 개봉작은 개봉 전 시사 관객을 시작값으로 둔다.
+  f.cum=[];{let c=f.carry?0:f.pre;
+    for(let i=0;i<f.a.length;i++){const ms=f.openD.getTime()+i*864e5;if(ms<Y0)continue;c+=(f.a[i]||0);f.cum.push([ms,c]);}}
+  f.cx={};
   f.perScr=tS>0?f.total/tS:null;        // 스크린·일당 관객
   f.perShw=tH>0?f.total/tH:null;        // 상영 1회당 관객
 });
@@ -492,7 +494,10 @@ const TIERNOTE={
 function renderTier(){
   ['core','ext','exp'].forEach(k=>$('#t-'+k).setAttribute('aria-pressed',tier===k));
   const p=pool(),thin=p.filter(f=>f.thin).length,part=p.filter(f=>!f.w1done).length;
-  $('#tiern').innerHTML=`대상 <b>${p.length}편</b> <small style="color:var(--muted)">/ 수집 ${films.length}편</small>`;
+  const fl=FLOORS[tier],cut=lastD.getTime()-27*864e5;
+  const fresh=p.filter(f=>(entered(f,fl)??0)>=cut).length;
+  $('#tiern').innerHTML=`대상 <b>${p.length}편</b> <small style="color:var(--muted)">/ 수집 ${films.length}편`
+    +(fresh?` · 최근 4주 새로 진입 ${fresh}편`:'')+`</small>`;
   $('#tiernote').innerHTML=TIERNOTE[tier]
     +(thin?` 이 중 첫 7일 관객이 ${fmtMan(THIN)} 미만인 <b>${thin}편</b>에는 <span class="warn">주의</span>가 붙습니다.`:'')
     +(part?` 개봉 7일이 지나지 않은 ${part}편은 유지력·드롭률 집계에서 빠집니다.`:'');
@@ -500,6 +505,11 @@ function renderTier(){
 }
 const cmeta=(id,n,extra)=>{const e=$(id);if(e)e.textContent=`기준일 ${md(lastD)} · 대상 ${n}편 · ${extra}`;};
 const TIERLABEL=()=>({core:'올해 관객 10만+',ext:'5만+',exp:'1만+'})[tier];
+// 이 영화가 지금 기준선을 처음 넘은 날 = 이 탭에 새로 들어온 날. 아직 못 넘었으면 null.
+function entered(f,floor){
+  if(f.cx[floor]===undefined){let v=null;for(const [ms,c] of f.cum){if(c>=floor){v=ms;break;}}f.cx[floor]=v;}
+  return f.cx[floor];
+}
 
 const SLOTS=['--s1','--s2','--s3','--s4','--s5','--s6'];
 const top3=()=>pool().sort((a,b)=>b.y-a.y).slice(0,3).map(f=>f.short);
@@ -599,14 +609,15 @@ $('#x-all').addEventListener('click',()=>{xcap=1e9;refreshLines();});
     const t=q.value.trim().toLowerCase().replace(/\s+/g,'');
     // 검색어가 없으면 최근 개봉순 7편, 입력하면 관객 많은 순 8편
     const byOpenDesc=(a,b)=>a.open<b.open?1:a.open>b.open?-1:b.y-a.y;
-    const P=pool();
-    // 기본 목록은 개봉일이 아니라 '가장 최근에 집계가 들어온 순'. 같은 날이면 그날 관객이 많은 순.
-    const byFresh=(a,b)=>(b.lastDate-a.lastDate)||(b.lastAud-a.lastAud);
+    const P=pool(),FL=FLOORS[tier];
+    // 기본 목록은 '이 기준선을 가장 최근에 넘은 순' = 이 탭에 새로 들어온 순.
+    const byNew=(a,b)=>((entered(b,FL)??0)-(entered(a,FL)??0))||(b.y-a.y);
     const list=t
       ? P.filter(f=>(f.n+f.short).toLowerCase().replace(/\s+/g,'').includes(t)).sort((a,b)=>b.y-a.y).slice(0,8)
-      : P.slice().sort(byFresh).slice(0,7);
-    const head=t?'':`<div class="qn">${md(lastD)} 기준 최신 집계순 · ${TIERLABEL()}</div>`;
-    box.innerHTML=list.length?head+list.map(f=>{const on=sel.some(s=>s.id===f.id);return `<button type="button" class="qi" data-id="${f.id}"><span>${on?'✓ ':''}${f.n}</span><small>${t?f.dl+' 개봉':md(f.lastDate)+' '+fmtMan(f.lastAud)} · ${f.carry?'올해 ':''}${fmtMan(f.y)}</small></button>`;}).join(''):`<div class="qn">이 기준에 일치하는 영화가 없습니다. 지금은 ${TIERLABEL()} 기준이고, 더 작은 영화는 '탐색'으로 바꾸면 나옵니다.</div>`;
+      : P.slice().sort(byNew).slice(0,7);
+    const head=t?'':`<div class="qn">${TIERLABEL()} 기준에 새로 들어온 순</div>`;
+    box.innerHTML=list.length?head+list.map(f=>{const on=sel.some(s=>s.id===f.id);const e=t?null:entered(f,FL);
+      return `<button type="button" class="qi" data-id="${f.id}"><span>${on?'✓ ':''}${f.n}</span><small>${t||!e?f.dl+' 개봉':md(new Date(e))+' 진입'} · ${f.carry?'올해 ':''}${fmtMan(f.y)}</small></button>`;}).join(''):`<div class="qn">이 기준에 일치하는 영화가 없습니다. 지금은 ${TIERLABEL()} 기준이고, 더 작은 영화는 '탐색'으로 바꾸면 나옵니다.</div>`;
     box.hidden=false;}
   q.addEventListener('input',show);q.addEventListener('focus',show);
   q.addEventListener('keydown',e=>{if(e.key==='Escape'){box.hidden=true;q.blur();}});
@@ -682,6 +693,7 @@ function renderWd(){
     '<b>분석 기준 세 층</b> — 핵심은 올해 관객 '+fmtMan(FLOORS.core)+' 이상, 확장은 '+fmtMan(FLOORS.ext)+' 이상, 탐색은 '+fmtMan(FLOORS.exp)+' 이상입니다. 수집은 '+fmtMan(FLOORS.exp)+' 이상 '+films.length+'편까지 한 번에 하고, 화면에서 층을 바꿉니다. 그 아래 영화는 수집하지 않습니다.',
     '<b>분석 대상</b> — 올해 개봉작은 '+fmtMan(FLOORS.exp)+' 이상이면 모두 넣었습니다. 지난해 개봉작은 개봉일까지 거슬러 받아야 곡선이 맞는데 그 비용 때문에 '+fmtMan(INFO.carry||FLOORS.ext)+' 이상인 '+films.filter(f=>f.carry).length+'편만 넣었습니다. 관객 수는 1/1 이후만 셉니다. 기준 아래 영화도 시장 합계에는 들어갑니다.',
     '<b>첫 7일 주의 표시</b> — 첫 7일 관객이 '+fmtMan(THIN)+' 미만이면 유지력과 드롭률이 하루 변동에 크게 흔들려 <span class="warn">주의</span>를 붙입니다. 핵심 층 작품의 첫 7일 최소값이 약 '+fmtMan(THIN)+'이었던 것을 기준으로 삼았습니다. 개봉 7일이 지나지 않은 작품은 첫 7일을 알 수 없으므로 주의가 아니라 집계 제외로 다루고 <span class="warn">집계 중</span>으로 표시합니다. 지난해 개봉작은 개봉일부터 실제 값이 있으므로 같은 기준을 그대로 적용합니다.',
+    '<b>새로 들어온 영화</b> — 검색창을 비워 두면 지금 기준선을 가장 최근에 넘은 순으로 보여 줍니다. 진입일은 올해 누적 관객이 그 기준(핵심 '+fmtMan(FLOORS.core)+' / 확장 '+fmtMan(FLOORS.ext)+' / 탐색 '+fmtMan(FLOORS.exp)+')을 처음 넘은 날이며, 개봉일과 다릅니다. 기준을 바꾸면 같은 영화라도 진입일이 달라집니다. 올해 개봉작은 개봉 전 시사 관객을 시작값에 넣고, 지난해 개봉작은 1/1부터 셉니다.',
     '<b>그룹 비교</b> — 평균 대신 중앙값을 쓰고 사분위 범위(25~75%)를 함께 적었습니다. 한 편이 평균을 끌어올리는 것을 막기 위해서입니다. 장르·등급은 3편, 제작국은 1편 미만 그룹을 빼고, 5편 미만 그룹에는 <span class="warn">n 적음</span>을 붙입니다.',
     '<b>스크린·상영횟수</b> — KOBIS 일별 표의 11·12번째 칸입니다. 규모 구간(대형·중형·소형)은 선택한 층에서 개봉 첫 7일 최대 스크린수의 사분위로 매번 다시 계산하고 경계값을 화면에 적습니다. 연도 단위로 고정하지 않습니다.',
     '<b>좌석판매율은 넣지 못했습니다</b> — KOBIS 일별 좌석점유율 페이지(findDailySeatTicketList.do)에 좌석수·좌석판매율·좌석점유율이 있고 날짜별 조회도 됩니다. 다만 하루 상위 10편만 돌려주고 페이지를 넘기는 방법을 찾지 못했습니다. 상위 10편에 든 날만 모으면 잘 나온 날만 담겨 영화 간 비교가 왜곡되므로 넣지 않았습니다. 대신 상영 1회당 관객을 대리 지표로 씁니다.',

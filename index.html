@@ -218,6 +218,7 @@ details td:first-child,details th:first-child{position:static}
   <section class="panel" aria-labelledby="h-mkt">
     <h2 id="h-mkt">시장 전체 일별 관객수</h2>
     <p class="sub">KOBIS 일별 순위에 오른 전체 영화의 합계입니다. 막대 위에 마우스를 올리면 그날 개봉한 영화가 보입니다.</p>
+    <p class="cmeta" id="cm-mkt"></p>
     <div class="ctrls"><div class="seg" role="group" aria-label="기간"><button type="button" id="mr-all" aria-pressed="true">올해 전체</button><button type="button" id="mr-q" aria-pressed="false">최근 12주</button></div></div>
     <div class="legend"><span><i style="background:var(--bar-wk)"></i>평일(월~금)</span><span><i style="background:var(--s1)"></i>주말(토·일)</span><span><i style="background:var(--s2)"></i>공휴일·연휴</span></div>
     <div class="chart" id="chart-market"></div>
@@ -285,6 +286,7 @@ details td:first-child,details th:first-child{position:static}
   <section class="panel" aria-labelledby="h-wd">
     <h2 id="h-wd">요일 리듬</h2>
     <p class="sub" style="max-width:none">같은 영화라도 집계 기간에 어떤 요일이 몇 개 들어갔는지에 따라 성적이 달라 보입니다. 드롭률을 읽거나 두 기간을 견줄 때 먼저 확인해야 하는 값입니다.</p>
+    <p class="cmeta" id="cm-wd"></p>
     <div class="two">
       <div>
         <p class="sub" id="wdsub"></p>
@@ -304,6 +306,7 @@ details td:first-child,details th:first-child{position:static}
     <p class="sub" style="max-width:none">매주 월 갱신</p>
     <div class="kpis prog" id="prog"></div>
     <p class="lbl" style="margin:20px 0 2px">월별 관객수 (시장 전체) · 회색은 아직 진행 중인 달</p>
+    <p class="cmeta" id="cm-mobars" style="margin:2px 0 8px"></p>
     <div class="chart" id="chart-mobars"></div>
     <div id="insights"></div>
   </section>
@@ -380,11 +383,13 @@ const drop=(f,w)=>weekSum(f,w)/weekSum(f,w-1)-1;
 const mStart=ymd(DATA.mktStart);
 const mDay=DATA.mkt.map((v,i)=>{const dt=addDays(mStart,i);const k=iso(dt);const dow=dt.getUTCDay();return {dt,k,dow,v,type:HOL[k]?'hol':(dow===0||dow===6)?'wkd':'wk'};});
 const byIso={};mDay.forEach(x=>{byIso[x.k]=x;});
-const normalWeeks=[];
+const normalWeeks=[];let weekCand=0;
 for(let m=ymd('2026-01-05');addDays(m,6)<=ymd(LAST);m=addDays(m,7)){
+  weekCand++;
   const days=[0,1,2,3,4,5,6].map(i=>byIso[iso(addDays(m,i))]);
   if(!days.some(x=>HOL[x.k]))normalWeeks.push({start:m,days});
 }
+const holWeeks=weekCand-normalWeeks.length;
 const wdIdx=[0,1,2,3,4,5,6].map(i=>mean(normalWeeks.map(w=>w.days[i].v/mean(w.days.map(x=>x.v)))));
 const fsShare=normalWeeks.map(w=>sum(w.days.slice(4).map(x=>x.v))/sum(w.days.map(x=>x.v)));
 const blockRatio=normalWeeks.map(w=>mean(w.days.slice(4).map(x=>x.v))/mean(w.days.slice(0,4).map(x=>x.v)));
@@ -449,6 +454,8 @@ function place(tip,host,x,y){
 let mRange='all';
 function renderMarket(){
   const V=mRange==='all'?mDay:mDay.slice(-84);
+  cmetaOf('#cm-mkt','KOBIS 일별 순위에 오른 전체 영화 합계 (분석 기준 전환과 무관)',
+    `${md(V[0].dt)}~${md(V[V.length-1].dt)} ${V.length}일 · 제외한 영화 없음`);
   const host=$('#chart-market');const W=Math.max(300,host.clientWidth);const H=W<520?250:300;
   const m={l:44,r:6,t:10,b:30};const iw=W-m.l-m.r,ih=H-m.t-m.b;
   const ymax=Math.max(...V.map(d=>d.v));const ticks=niceTicks(ymax,5);const Y=ticks[ticks.length-1];
@@ -503,7 +510,9 @@ function renderTier(){
     +(part?` 개봉 7일이 지나지 않은 ${part}편은 유지력·드롭률 집계에서 빠집니다.`:'');
   refreshLines();renderGroups();renderScr();renderMonth();
 }
-const cmeta=(id,n,extra)=>{const e=$(id);if(e)e.textContent=`기준일 ${md(lastD)} · 대상 ${n}편 · ${extra}`;};
+// 편수로 셀 수 있는 차트는 cmeta, 모집단이 편수가 아닌 차트는 cmetaOf 를 쓴다.
+const cmetaOf=(id,target,extra)=>{const e=$(id);if(e)e.textContent=`기준일 ${md(lastD)} · 대상 ${target}${extra?' · '+extra:''}`;};
+const cmeta=(id,n,extra)=>cmetaOf(id,`${n}편`,extra);
 const TIERLABEL=()=>({core:'올해 관객 10만+',ext:'5만+',exp:'1만+'})[tier];
 // 이 영화가 지금 기준선을 처음 넘은 날 = 이 탭에 새로 들어온 날. 아직 못 넘었으면 null.
 function entered(f,floor){
@@ -677,6 +686,8 @@ function renderWd(){
   host.innerHTML=s;
 }
 (function(){
+  cmetaOf('#cm-wd','공휴일이 없는 월~일 완결 주 '+normalWeeks.length+'주',
+    (holWeeks?'공휴일이 낀 '+holWeeks+'주와 ':'')+'7일이 덜 찬 구간 제외 (1/1~1/4, '+md(lastD)+' 이후)');
   $('#wdsub').textContent='공휴일이 없는 '+normalWeeks.length+'주(월~일)에서 요일별 관객수를 그 주 일평균으로 나눈 값입니다. 1.0이 평균입니다.';
   const wk=mean(blockRatio);
   const wd=normalWeeks.map(w=>mean(w.days.slice(0,4).map(x=>x.v)));const we=normalWeeks.map(w=>mean(w.days.slice(4).map(x=>x.v)));
@@ -694,6 +705,7 @@ function renderWd(){
     '<b>분석 대상</b> — 올해 개봉작은 '+fmtMan(FLOORS.exp)+' 이상이면 모두 넣었습니다. 지난해 개봉작은 개봉일까지 거슬러 받아야 곡선이 맞는데 그 비용 때문에 '+fmtMan(INFO.carry||FLOORS.ext)+' 이상인 '+films.filter(f=>f.carry).length+'편만 넣었습니다. 관객 수는 1/1 이후만 셉니다. 기준 아래 영화도 시장 합계에는 들어갑니다.',
     '<b>첫 7일 주의 표시</b> — 첫 7일 관객이 '+fmtMan(THIN)+' 미만이면 유지력과 드롭률이 하루 변동에 크게 흔들려 <span class="warn">주의</span>를 붙입니다. 핵심 층 작품의 첫 7일 최소값이 약 '+fmtMan(THIN)+'이었던 것을 기준으로 삼았습니다. 개봉 7일이 지나지 않은 작품은 첫 7일을 알 수 없으므로 주의가 아니라 집계 제외로 다루고 <span class="warn">집계 중</span>으로 표시합니다. 지난해 개봉작은 개봉일부터 실제 값이 있으므로 같은 기준을 그대로 적용합니다.',
     '<b>새로 들어온 영화</b> — 검색창을 비워 두면 지금 기준선을 가장 최근에 넘은 순으로 보여 줍니다. 진입일은 올해 누적 관객이 그 기준(핵심 '+fmtMan(FLOORS.core)+' / 확장 '+fmtMan(FLOORS.ext)+' / 탐색 '+fmtMan(FLOORS.exp)+')을 처음 넘은 날이며, 개봉일과 다릅니다. 기준을 바꾸면 같은 영화라도 진입일이 달라집니다. 올해 개봉작은 개봉 전 시사 관객을 시작값에 넣고, 지난해 개봉작은 1/1부터 셉니다.',
+    '<b>대표 장르</b> — KOBIS가 정한 대표 장르를 그대로 쓰고, 비어 있으면 장르 목록의 첫 번째를 씁니다. 둘 다 없으면 대표 장르 없음으로 두고 집계에서 뺍니다. 나머지 장르는 태그로만 보관하며 중복해서 세지 않습니다.',
     '<b>그룹 비교</b> — 평균 대신 중앙값을 쓰고 사분위 범위(25~75%)를 함께 적었습니다. 한 편이 평균을 끌어올리는 것을 막기 위해서입니다. 장르·등급은 3편, 제작국은 1편 미만 그룹을 빼고, 5편 미만 그룹에는 <span class="warn">n 적음</span>을 붙입니다.',
     '<b>스크린·상영횟수</b> — KOBIS 일별 표의 11·12번째 칸입니다. 규모 구간(대형·중형·소형)은 선택한 층에서 개봉 첫 7일 최대 스크린수의 사분위로 매번 다시 계산하고 경계값을 화면에 적습니다. 연도 단위로 고정하지 않습니다.',
     '<b>좌석판매율은 넣지 못했습니다</b> — KOBIS 일별 좌석점유율 페이지(findDailySeatTicketList.do)에 좌석수·좌석판매율·좌석점유율이 있고 날짜별 조회도 됩니다. 다만 하루 상위 10편만 돌려주고 페이지를 넘기는 방법을 찾지 못했습니다. 상위 10편에 든 날만 모으면 잘 나온 날만 담겨 영화 간 비교가 왜곡되므로 넣지 않았습니다. 대신 상영 1회당 관객을 대리 지표로 씁니다.',
@@ -883,6 +895,9 @@ const fullWeeks=(function(){
     ['가장 센 달', hi?MONN[hi.i]:'—', hi&&lo?fmtMan(hi.v)+' · 가장 약한 달 '+MONN[lo.i]+' '+fmtMan(lo.v):'완결된 달 없음']
   ];
   $('#prog').innerHTML=k.map(x=>`<div class="kpi"><p class="k">${x[0]}</p><p class="v">${x[1]}</p><p class="n">${x[2]}</p></div>`).join('');
+  const part=moTot.map((m,i)=>m&&m.part?MONN[i]+'('+m.n+'일까지)':null).filter(Boolean);
+  cmetaOf('#cm-mobars','시장 전체 월별 합계 '+moTot.filter(Boolean).length+'개월',
+    part.length?'아직 진행 중인 '+part.join(', ')+' 포함 (회색 막대) · 제외한 달 없음':'모든 달이 완결됨 · 제외한 달 없음');
 })();
 function renderMoBars(){
   const host=$('#chart-mobars');const W=Math.max(280,host.clientWidth);const H=W<520?190:210;
